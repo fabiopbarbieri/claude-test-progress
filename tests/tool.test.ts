@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing';
-import type { On } from 'claude-code';
+import type { CommandInfo, On } from 'claude-code';
 const TOOL = 'mcp__test-progress__tests';
 const module = (id = 'api', overrides = {}) => ({ id, label: 'API', language: null, order: 0,
   enabled: true, directoryPresent: true, origin: 'workspace', diagnostics: [], ...overrides });
@@ -218,6 +218,26 @@ test('from 2.1.333 the tool carries its title for the transcript; an older engin
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
   expect(specs[0]).toMatchObject({ name: 'tests', title: 'Test Progress' });
   expect(specs[1].title).toBeUndefined();
+});
+
+test('a session.start heard twice (Claude Code 2.1.334) registers again and keeps one poll', async ($, on) => {
+  const clock = mock.clock(on); const calls: string[][] = []; const registered: string[] = [];
+  let listed: CommandInfo[] = [];
+  session(on, calls, () => data());
+  on('session.start', () => ({ cwd: '/work' })); on('command.list', () => ({ value: listed }));
+  on('command.register', ($, e) => { registered.push(e.name); return { value: { command: e.name } }; });
+  on('tool.register', ($, e) => { registered.push(e.name); return { value: { tool: TOOL } }; });
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  let before = calls.length; await clock.advance(10000);
+  const once = calls.length - before;
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  before = calls.length; await clock.advance(10000);
+  expect(calls.length - before).toBe(once);
+  expect(registered).toEqual(['test-progress', 'tests', 'test-progress', 'tests']);
+  // /test-progress still answers: the second registration replaced the first, no error was kept.
+  listed = [{ name: 'test-progress', source: 'plugin', plugin: 'test-progress' } as CommandInfo];
+  const answer = await $.command.run({ command: 'test-progress', args: 'help', origin: { kind: 'composer' } } as never) as { text?: string };
+  expect(answer.text).toContain('test-progress');
 });
 
 test('from 2.1.333 a history write another session beat reads again and keeps both', async ($, on) => {
