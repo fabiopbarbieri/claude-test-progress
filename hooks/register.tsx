@@ -193,9 +193,29 @@ async function collectorKey($: $, cwd: string) {
     return JSON.stringify([cwd, path ?? null, override ?? null]);
   } catch { return null; }
 }
+const collectorsOf = (value: unknown) =>
+  value && typeof value === 'object' && !Array.isArray(value) ? { ...value } as Record<string, { path?: unknown; source?: unknown }> : {};
 async function storedCollectors($: $) {
-  const value = await $.store.get(COLLECTORS).catch(() => undefined);
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, { path?: unknown; source?: unknown }> : {};
+  return collectorsOf(await $.store.get(COLLECTORS).catch(() => undefined));
+}
+// Read-modify-write of one store key that sessions share; `change` answers the new value, or undefined to
+// leave the key as it is. From Claude Code 2.1.333 the write lands only while the key stands at the version
+// it was read at, and a session that lost the race reads again; an older engine writes as before, the last
+// writer winning. A failed read rejects with nothing written: an empty read written back would erase the rest.
+const STORE_TRIES = 3;
+async function changeStore($: $, key: string, change: (value: unknown) => unknown) {
+  if (!await engineAtLeast($, 2001333)) {
+    const next = change(await $.store.get(key));
+    if (next !== undefined) await $.store.set(key, next);
+    return;
+  }
+  for (let tries = 0; tries < STORE_TRIES; tries++) {
+    const held = await $.store.get(key, { isVersioned: true });
+    const next = change(held.value);
+    if (next === undefined) return;
+    if ((await $.store.set(key, next, { ifVersion: held.version })).isSet) return;
+  }
+  throw new Error(`${key}: outras sessões gravaram ao mesmo tempo ${STORE_TRIES} vezes`);
 }
 async function rememberedCollector($: $, key: string | null) {
   if (!key) return null;
@@ -207,15 +227,19 @@ async function rememberedCollector($: $, key: string | null) {
 async function keepCollector($: $, key: string | null, value: { path: string; source: string }) {
   if (!key) return;
   // The newest 32 folders stay; each entry is a path and a source label.
-  const kept = Object.entries(await storedCollectors($)).filter(([entry]) => entry !== key).slice(-31);
-  await $.store.set(COLLECTORS, Object.fromEntries([...kept, [key, { path: value.path, source: value.source }]])).catch(() => {});
+  await changeStore($, COLLECTORS, stored => {
+    const kept = Object.entries(collectorsOf(stored)).filter(([entry]) => entry !== key).slice(-31);
+    return Object.fromEntries([...kept, [key, { path: value.path, source: value.source }]]);
+  }).catch(() => {});
 }
 async function forgetCollector($: $, key: string | null) {
   if (!key) return;
-  const all = await storedCollectors($);
-  if (!(key in all)) return;
-  delete all[key];
-  await $.store.set(COLLECTORS, all).catch(() => {});
+  await changeStore($, COLLECTORS, stored => {
+    const all = collectorsOf(stored);
+    if (!(key in all)) return undefined;
+    delete all[key];
+    return all;
+  }).catch(() => {});
 }
 // Run history: each finished run (completed or failed) of a folder, kept between sessions in the store,
 // because the collector's state lives under the temp folder and only per session. The tool's history
@@ -236,8 +260,8 @@ function historyRun(job: TestProgressJob): HistoryRun | null {
     failed: count(job.failed), skipped: count(job.skipped), durationMs: Number.isFinite(started) && ended >= started ? ended - started : null };
 }
 // Writes only runs this module has not recorded yet, so the once-a-second refresh reads the store once per run.
-// A failed read writes nothing: an empty read written back would erase every folder. Two sessions writing
-// at the same moment can still lose one run, and it is not written again.
+// A failed read writes nothing: an empty read written back would erase every folder. Before Claude Code
+// 2.1.333 two sessions writing at the same moment can still lose one run, and it is not written again.
 async function recordHistory($: $, cwd: string, jobs: Record<string, TestProgressJob>) {
   if (!cwd) return;
   const fresh = Object.values(jobs).flatMap(job => {
@@ -245,17 +269,19 @@ async function recordHistory($: $, cwd: string, jobs: Record<string, TestProgres
     return run && !recorded.has(key) ? [{ key, moduleId: job.moduleId, run }] : [];
   });
   if (!fresh.length) return;
+  for (const { key } of fresh) recorded.add(key);
   try {
-    const all = historyOf(await $.store.get(HISTORY));
-    const folder: HistoryFolder = { ...all[cwd] };
-    for (const { key, moduleId, run } of fresh) {
-      recorded.add(key);
-      const runs = Array.isArray(folder[moduleId]) ? folder[moduleId].filter(item => item?.runId !== run.runId) : [];
-      folder[moduleId] = [...runs, run].sort((a, b) => a.endedAt.localeCompare(b.endedAt)).slice(-HISTORY_RUNS);
-    }
-    // The newest 32 folders stay, the one just written last.
-    const kept = Object.entries(all).filter(([entry]) => entry !== cwd).slice(-(HISTORY_FOLDERS - 1));
-    await $.store.set(HISTORY, Object.fromEntries([...kept, [cwd, folder]]));
+    await changeStore($, HISTORY, stored => {
+      const all = historyOf(stored);
+      const folder: HistoryFolder = { ...all[cwd] };
+      for (const { moduleId, run } of fresh) {
+        const runs = Array.isArray(folder[moduleId]) ? folder[moduleId].filter(item => item?.runId !== run.runId) : [];
+        folder[moduleId] = [...runs, run].sort((a, b) => a.endedAt.localeCompare(b.endedAt)).slice(-HISTORY_RUNS);
+      }
+      // The newest 32 folders stay, the one just written last.
+      const kept = Object.entries(all).filter(([entry]) => entry !== cwd).slice(-(HISTORY_FOLDERS - 1));
+      return Object.fromEntries([...kept, [cwd, folder]]);
+    });
   } catch (error) {
     for (const { key } of fresh) recorded.delete(key);
     $.ui.log(`Histórico não gravado: ${errorText(error)}`, { to: 'debug' });
@@ -759,6 +785,13 @@ export const register: Register = on => {
     return next(e);
   });
   on('session.end', async ($, e, next) => {
+    // The plugin was turned off or uninstalled (Claude Code 2.1.333+) and the session goes on without it:
+    // stop the poll and the watcher, and leave the panel's last state alone.
+    if (e.reason === 'unload') {
+      timer?.cancel(); timer = null;
+      stopWatcher();
+      return next(e);
+    }
     // Poll survives clear/resume/branch; workers and timer aren't cancelled here.
     stopWatcher();
     await hydrate($);

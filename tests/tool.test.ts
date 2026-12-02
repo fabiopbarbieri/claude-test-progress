@@ -206,3 +206,28 @@ test('a store read that fails records nothing and erases nothing; the next refre
   await $.tool.call({ tool: TOOL, action: 'status' } as never);
   expect((kept.history as any)['/work'].api.map((run: { runId: string }) => run.runId)).toEqual(['r1', 'r2']);
 });
+
+test('from 2.1.333 a history write another session beat reads again and keeps both', async ($, on) => {
+  // A versioned store in memory, where another session writes the history between this one's read and its write.
+  const kept: Record<string, { value: unknown; version: number }> = {}; let raced = false;
+  on('store.get', ($, e) => e.isVersioned
+    ? { value: kept[e.key]?.value, version: kept[e.key]?.version ?? 0 } : { value: kept[e.key]?.value });
+  on('store.set', ($, e) => {
+    if (e.key === 'history' && e.ifVersion !== undefined && !raced) {
+      raced = true; kept[e.key] = { value: { '/elsewhere': { web: [] } }, version: (kept[e.key]?.version ?? 0) + 1 };
+    }
+    const at = kept[e.key]?.version ?? 0;
+    if (e.ifVersion === undefined) { kept[e.key] = { value: e.value, version: at + 1 }; return { value: undefined }; }
+    if (e.ifVersion !== at) return { value: { isSet: false, version: at } };
+    kept[e.key] = { value: e.value, version: at + 1 };
+    return { value: { isSet: true, version: at + 1 } };
+  });
+  on('session.cwd', () => ({ value: '/work' })); on('session.id', () => ({ value: 'owner' }));
+  on('session.version', () => ({ value: { version: '2.1.333', base: '2.1.333' } }));
+  on('process.run', () => response(data({ api: module() }, { api: job('api', { runId: 'r1', endedAt: '2026-11-20T10:00:00.000Z' }) })));
+  await $.tool.call({ tool: TOOL, action: 'status' } as never);
+  expect(raced).toBe(true);
+  const stored = kept.history!.value as Record<string, unknown>;
+  expect(Object.keys(stored)).toEqual(['/elsewhere', '/work']);
+  expect((stored as any)['/work'].api.map((run: { runId: string }) => run.runId)).toEqual(['r1']);
+});
