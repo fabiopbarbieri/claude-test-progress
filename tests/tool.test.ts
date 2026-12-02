@@ -207,13 +207,33 @@ test('a store read that fails records nothing and erases nothing; the next refre
   expect((kept.history as any)['/work'].api.map((run: { runId: string }) => run.runId)).toEqual(['r1', 'r2']);
 });
 
-test('from 2.1.333 the tool carries its title for the transcript; an older engine registers the spec as before', async ($, on) => {
+// A test kit before 2.1.333 (the CI also runs 2.1.301 and 2.1.323) drops the fields that release added, a tool's
+// title and the store's isVersioned and ifVersion, before any hook sees them: the tests of those fields check
+// nothing there. An inline plugin asks for both, and the test's hooks see what reached them.
+const PROBE = 'kit-probe';
+// The kit loads the plugin's register on its own, without this module's names, so it spells the name out.
+const kitProbe = { name: PROBE, register: (on: On) => {
+  on('session.start', async ($: any, e: any, next: any) => {
+    await $.tool.register({ name: 'kit-probe', description: 'kit-probe', inputSchema: { type: 'object', properties: {} }, title: 'kit-probe' }).catch(() => {});
+    await $.store.get('kit-probe', { isVersioned: true }).catch(() => undefined);
+    return next(e);
+  });
+} };
+// Read after a session.start, which runs the probe.
+function kitKnows(specs: { name?: unknown; title?: unknown }[]) {
+  const title = specs.some(spec => spec.name === PROBE && spec.title === PROBE);
+  specs.splice(0, specs.length, ...specs.filter(spec => spec.name !== PROBE));
+  return { title };
+}
+
+test('from 2.1.333 the tool carries its title for the transcript; an older engine registers the spec as before', { plugins: [kitProbe] }, async ($, on) => {
   const specs: any[] = []; let base = '2.1.333';
   session(on, [], () => data());
   on('session.version', () => ({ value: { version: base, base } }));
   on('session.start', () => ({ cwd: '/work' })); on('command.list', () => ({ value: [] })); on('command.register', ($, e) => ({ value: { command: e.name } }));
   on('tool.register', ($, e) => { specs.push(e); return { value: { tool: TOOL } }; });
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  if (!kitKnows(specs).title) return;
   base = '2.1.332';
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
   expect(specs[0]).toMatchObject({ name: 'tests', title: 'Test Progress' });
@@ -240,10 +260,10 @@ test('a session.start heard twice (Claude Code 2.1.334) registers again and keep
   expect(answer.text).toContain('test-progress');
 });
 
-test('from 2.1.333 a history write another session beat reads again and keeps both', async ($, on) => {
+test('from 2.1.333 a history write another session beat reads again and keeps both', { plugins: [kitProbe] }, async ($, on) => {
   // A versioned store in memory, where another session writes the history between this one's read and its write.
-  const kept: Record<string, { value: unknown; version: number }> = {}; let raced = false;
-  on('store.get', ($, e) => e.isVersioned
+  const kept: Record<string, { value: unknown; version: number }> = {}; let raced = false; const probed: { key: string; isVersioned?: boolean }[] = [];
+  on('store.get', ($, e) => e.key === PROBE ? (probed.push(e), { value: undefined }) : e.isVersioned
     ? { value: kept[e.key]?.value, version: kept[e.key]?.version ?? 0 } : { value: kept[e.key]?.value });
   on('store.set', ($, e) => {
     if (e.key === 'history' && e.ifVersion !== undefined && !raced) {
@@ -258,6 +278,10 @@ test('from 2.1.333 a history write another session beat reads again and keeps bo
   on('session.cwd', () => ({ value: '/work' })); on('session.id', () => ({ value: 'owner' }));
   on('session.version', () => ({ value: { version: '2.1.333', base: '2.1.333' } }));
   on('process.run', () => response(data({ api: module() }, { api: job('api', { runId: 'r1', endedAt: '2026-11-20T10:00:00.000Z' }) })));
+  on('session.start', () => ({ cwd: '/work' })); on('command.list', () => ({ value: [] }));
+  on('command.register', ($, e) => ({ value: { command: e.name } })); on('tool.register', () => ({ value: { tool: TOOL } }));
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  if (!probed.some(e => e.isVersioned === true)) return;
   await $.tool.call({ tool: TOOL, action: 'status' } as never);
   expect(raced).toBe(true);
   const stored = kept.history!.value as Record<string, unknown>;
