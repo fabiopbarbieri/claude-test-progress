@@ -4,6 +4,16 @@ Gerado por `scripts/release.py` a partir dos commits (gitmoji + Conventional
 Commits). A versão em `.claude-plugin/plugin.json` identifica o plugin
 distribuído; `package.json` acompanha esse valor.
 
+## [0.17.0] - 2026-12-02
+
+### Funcionalidades
+
+- **tool:** title for the transcript ([343589c](https://github.com/fabiopbarbieri/claude-test-progress/commit/343589ca2c2d48343997a56b5f46c18703a4e392))
+
+### Correções
+
+- **mod:** compare-and-set store writes and stop polling on unload ([20757da](https://github.com/fabiopbarbieri/claude-test-progress/commit/20757daf9f814a52d27cd3be53123cfa27418cec))
+
 ## [0.16.0] - 2026-11-24
 
 ### Funcionalidades
