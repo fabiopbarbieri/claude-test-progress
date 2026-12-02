@@ -207,6 +207,19 @@ test('a store read that fails records nothing and erases nothing; the next refre
   expect((kept.history as any)['/work'].api.map((run: { runId: string }) => run.runId)).toEqual(['r1', 'r2']);
 });
 
+test('from 2.1.333 the tool carries its title for the transcript; an older engine registers the spec as before', async ($, on) => {
+  const specs: any[] = []; let base = '2.1.333';
+  session(on, [], () => data());
+  on('session.version', () => ({ value: { version: base, base } }));
+  on('session.start', () => ({ cwd: '/work' })); on('command.list', () => ({ value: [] })); on('command.register', ($, e) => ({ value: { command: e.name } }));
+  on('tool.register', ($, e) => { specs.push(e); return { value: { tool: TOOL } }; });
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  base = '2.1.332';
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  expect(specs[0]).toMatchObject({ name: 'tests', title: 'Test Progress' });
+  expect(specs[1].title).toBeUndefined();
+});
+
 test('from 2.1.333 a history write another session beat reads again and keeps both', async ($, on) => {
   // A versioned store in memory, where another session writes the history between this one's read and its write.
   const kept: Record<string, { value: unknown; version: number }> = {}; let raced = false;

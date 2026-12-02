@@ -646,7 +646,7 @@ async function autoOpen($: $) {
 }
 // The model's own tool: the same collector, queue and state as the pane, without Bash. Its schema is
 // listed from the first prompt (isDeferred: false); the run-tests skill stays as the Bash fallback.
-const TOOL = 'tests', TOOL_NAME = 'mcp__test-progress__tests';
+const TOOL = 'tests', TOOL_NAME = 'mcp__test-progress__tests', TOOL_TITLE = 'Test Progress';
 const TOOL_ACTIONS = ['list', 'start', 'status', 'logs', 'cancel', 'history'] as const;
 type ToolAction = typeof TOOL_ACTIONS[number];
 const TOOL_SPEC = {
@@ -780,7 +780,9 @@ export const register: Register = on => {
       p.registrationError = '';
     } catch (error) { p.registrationError = errorText(error); }
     // Without the tool the run-tests skill still works through Bash.
-    await $.tool.register(TOOL_SPEC).catch(error => $.ui.log(`Ferramenta ${TOOL_NAME} indisponível: ${errorText(error)}`, { to: 'debug' }));
+    // From 2.1.333 the transcript names the tool by its title.
+    const traits = await engineAtLeast($, 2001333) ? { title: TOOL_TITLE } : {};
+    await $.tool.register({ ...TOOL_SPEC, ...traits }).catch(error => $.ui.log(`Ferramenta ${TOOL_NAME} indisponível: ${errorText(error)}`, { to: 'debug' }));
     await publish($);
     return next(e);
   });
