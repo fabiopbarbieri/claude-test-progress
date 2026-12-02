@@ -198,6 +198,23 @@ test('poll timer survives clear/resume/branch identity boundaries without implic
   expect(actions).toEqual(['status', 'status', 'status', 'status']);
 });
 
+test('an unload (the plugin turned off, Claude Code 2.1.333) stops the poll and leaves the panel as it was', async ($, on) => {
+  const clock = mock.clock(on); const actions: string[] = []; let panels = 0;
+  on('session.cwd', () => ({ value: '/work' })); on('session.id', () => ({ value: 'A' }));
+  on('session.start', () => ({ cwd: '/work' })); on('command.list', () => ({ value: [] }));
+  on('command.register', ($, e) => ({ value: { command: e.name } }));
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }));
+  on('state.set', ($, e, next) => { panels++; return next(e); });
+  on('process.run', ($, e) => { actions.push(e.argv[2] ?? ''); return response(data()); });
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' });
+  await clock.advance(5000);
+  const polled = actions.length, published = panels;
+  await $.session.end({ reason: 'unload', sessionId: 'A', resume: { id: 'A' } });
+  await clock.advance(10000);
+  expect(actions).toHaveLength(polled);
+  expect(panels).toBe(published);
+});
+
 test('poll and commands never overlap; a command waits for a pending request instead of being rejected', async ($, on) => {
   const clock = mock.clock(on); let release: (() => void) | undefined; let pending = false;
   const calls: string[] = []; let entered: (() => void) | undefined; let inFlight = 0; let maxInFlight = 0;

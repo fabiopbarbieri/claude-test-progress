@@ -21,9 +21,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Strict gate: the manifest's engines range and the type check of hooks/ and tests/ (2.1.323+).
-          - cli: 2.1.323
+          # Strict gate: the manifest's engines range and the type check of hooks/ and tests/ against the
+          # newest API the Mod uses (2.1.334: the store's compare-and-set and session.end's unload).
+          - cli: 2.1.334
             strict: true
+          # First engine that reads engines. Its types predate the 2.1.333 API, so it runs without --strict.
+          - cli: 2.1.323
+            strict: false
           # Oldest exercised test kit. Its validate does not know engines, so it runs without --strict.
           - cli: 2.1.301
             strict: false
