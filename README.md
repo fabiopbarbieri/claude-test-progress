@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Este repositório mudou para [fabiopbarbieri/claude-plugins](https://github.com/fabiopbarbieri/claude-plugins)** e está arquivado. As instalações feitas a partir daqui continuam funcionando, mas não recebem versões novas. Como trocar a sua: [Migrar do repositório antigo](https://github.com/fabiopbarbieri/claude-plugins/blob/main/plugins/test-progress/README.md#migrar-do-repositório-antigo).
+
 # Claude Test Progress
 
 ![Test Progress](docs/assets/logo.png)
